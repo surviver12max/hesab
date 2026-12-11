@@ -225,7 +225,14 @@ function api(method,body){
   .then(function(r){if(r.status===404&&method==="GET")return null;if(!r.ok){var e=new Error("http "+r.status);e.status=r.status;throw e}return r.json()});
 }
 function hhmm(){var d=new Date();return fa(("0"+d.getHours()).slice(-2)+":"+("0"+d.getMinutes()).slice(-2))}
-function errMsg(e){return e&&(e.status===401||e.status===403)?"توکن اشتباه است یا منقضی شده":e&&e.status===404?"ریپو پیدا نشد (اسم یا دسترسی توکن)":"اتصال برقرار نشد — بعداً خودش دوباره تلاش می‌کند"}
+function errMsg(e){if(!e||!e.status)return "اتصال برقرار نشد — بعداً خودش دوباره تلاش می‌کند";
+  if(e.status===401)return "توکن اشتباه است یا منقضی شده";
+  if(e.repo)return "این توکن به ریپوی "+(GH.repo||"")+" دسترسی ندارد (یا اسم ریپو اشتباه است)";
+  if(e.put&&(e.status===403||e.status===404))return "توکن اجازهٔ ذخیره ندارد — در تنظیمات توکن، Contents را Read and write کنید";
+  if(e.status===403)return "توکن دسترسی کافی ندارد";
+  return "خطای گیت‌هاب ("+fa(e.status)+")"}
+function repoCheck(){return fetch("https://api.github.com/repos/"+GH.repo,{cache:"no-store",headers:{"Authorization":"Bearer "+GH.token,"Accept":"application/vnd.github+json"}})
+  .then(function(r){if(!r.ok){var e=new Error("repo "+r.status);e.status=r.status;e.repo=r.status===404||r.status===403;throw e}})}
 function setSync(st,msg){SYNC={st:st,msg:msg};paintSync()}
 function paintSync(){var el=$("syncline");if(!el)return;
   if(!ghOn()){el.className="sync";el.innerHTML="";return}
@@ -236,7 +243,7 @@ function adopt(remote){S=remote;normalize();store();render()}
 function syncStart(){
   if(!ghOn())return Promise.resolve();
   setSync("busy","☁️ در حال گرفتن اطلاعات…");
-  return pull().then(function(remote){
+  return repoCheck().then(pull).then(function(remote){
     if(RO()){if(remote){adopt(remote);setSync("ok","👀 فقط دیدن · به‌روز شد "+hhmm())}else setSync("ok","👀 هنوز اطلاعاتی ذخیره نشده");return}
     if(remote&&(remote.updatedAt||0)>(S.updatedAt||0)){adopt(remote);setSync("ok","☁️ همگام با گیت‌هاب ✓ "+hhmm());return}
     if(!remote||(S.updatedAt||0)>(remote.updatedAt||0)){DIRTY=true;return push()}
@@ -252,7 +259,7 @@ function push(){
   return api("PUT",body()).catch(function(e){
     if(e.status===409||e.status===422)return api("GET").then(function(j){SHA=j?j.sha:null;return api("PUT",body())});
     throw e;
-  }).then(function(j){SHA=j.content.sha;PUSHING=false;setSync("ok","☁️ ذخیره شد در گیت‌هاب ✓ "+hhmm());if(DIRTY)schedulePush()})
+  }).catch(function(e){e.put=true;throw e}).then(function(j){SHA=j.content.sha;PUSHING=false;setSync("ok","☁️ ذخیره شد در گیت‌هاب ✓ "+hhmm());if(DIRTY)schedulePush()})
   .catch(function(e){PUSHING=false;DIRTY=true;setSync("err","⚠️ ذخیره در گیت‌هاب نشد: "+errMsg(e))});
 }
 window.addEventListener("online",function(){if(DIRTY)push()});
@@ -275,7 +282,7 @@ function openGH(){
       if(!/^[\w.-]+\/[\w.-]+$/.test(repo)){er.textContent="ریپو را به شکل نام‌کاربری/نام‌ریپو بنویسید";return}
       if(!tok){er.textContent="توکن را وارد کنید";return}
       var old=GH;GH={repo:repo,token:tok,mode:mode};er.style.color="var(--mute)";er.textContent="در حال امتحان اتصال…";
-      api("GET").then(function(){try{localStorage.setItem(GKEY,JSON.stringify(GH))}catch(e){}closeSheet();go("menu");syncStart();toast("وصل شد ✓")})
+      repoCheck().then(function(){return api("GET")}).then(function(){try{localStorage.setItem(GKEY,JSON.stringify(GH))}catch(e){}closeSheet();go("menu");syncStart();toast("وصل شد ✓")})
         .catch(function(e){GH=old;er.style.color="";er.textContent=errMsg(e)});
     };
     if($("dc"))$("dc").onclick=function(){GH={};try{localStorage.removeItem(GKEY)}catch(e){}closeSheet();go("menu");toast("اتصال قطع شد")};
